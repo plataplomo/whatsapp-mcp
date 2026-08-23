@@ -40,8 +40,9 @@ WORKDIR /app
 # Persistent data: WhatsApp session + SQLite message store
 VOLUME /app/store
 
-# Bridge REST API
-EXPOSE 8080
+# Bridge REST API + MCP HTTP
+EXPOSE 8080 8766
 
-# Start bridge by default. MCP server is launched on-demand by Hermes via stdio.
+# Start bridge by default. HTTP MCP is a second compose service
+# using this same image (`uv run --offline python main.py`).
 CMD ["/app/whatsapp-bridge"]

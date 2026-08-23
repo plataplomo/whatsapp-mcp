@@ -131,6 +131,20 @@ class WhatsAppQueryAndSerializeTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             adapter.validate_python([c])
 
+    def test_list_chats_raises_on_corrupt_db(self):
+        bad = Path(self.tmp.name) / "corrupt.db"
+        bad.write_bytes(b"not a sqlite database")
+        whatsapp.MESSAGES_DB_PATH = str(bad)
+        with self.assertRaises(RuntimeError) as ctx:
+            whatsapp.list_chats()
+        self.assertIn("list_chats", str(ctx.exception))
+
+    def test_get_chat_without_last_message(self):
+        chat = whatsapp.get_chat("111@s.whatsapp.net", include_last_message=False)
+        self.assertIsNotNone(chat)
+        self.assertEqual(chat.name, "Alice Test")
+        self.assertIsNone(chat.last_message)
+
 
 if __name__ == "__main__":
     unittest.main()
