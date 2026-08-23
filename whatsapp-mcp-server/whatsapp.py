@@ -230,8 +230,7 @@ def list_messages(
         return format_messages_list(result, show_chat_info=True)    
         
     except sqlite3.Error as e:
-        print(f"Database error: {e}")
-        return []
+        raise RuntimeError(f"whatsapp db error in list_messages: {e}") from e
     finally:
         if 'conn' in locals():
             conn.close()
@@ -404,8 +403,7 @@ def list_chats(
         return result
         
     except sqlite3.Error as e:
-        print(f"Database error: {e}")
-        return []
+        raise RuntimeError(f"whatsapp db error in list_chats: {e}") from e
     finally:
         if 'conn' in locals():
             conn.close()
@@ -446,8 +444,7 @@ def search_contacts(query: str) -> List[Contact]:
         return result
         
     except sqlite3.Error as e:
-        print(f"Database error: {e}")
-        return []
+        raise RuntimeError(f"whatsapp db error in search_contacts: {e}") from e
     finally:
         if 'conn' in locals():
             conn.close()
@@ -497,8 +494,7 @@ def get_contact_chats(jid: str, limit: int = 20, page: int = 0) -> List[Chat]:
         return result
         
     except sqlite3.Error as e:
-        print(f"Database error: {e}")
-        return []
+        raise RuntimeError(f"whatsapp db error in get_contact_chats: {e}") from e
     finally:
         if 'conn' in locals():
             conn.close()
@@ -546,8 +542,7 @@ def get_last_interaction(jid: str) -> str:
         return format_message(message)
         
     except sqlite3.Error as e:
-        print(f"Database error: {e}")
-        return None
+        raise RuntimeError(f"whatsapp db error in get_last_interaction: {e}") from e
     finally:
         if 'conn' in locals():
             conn.close()
@@ -558,9 +553,10 @@ def get_chat(chat_jid: str, include_last_message: bool = True) -> Optional[Chat]
     try:
         conn = sqlite3.connect(MESSAGES_DB_PATH)
         cursor = conn.cursor()
-        
-        query = """
-            SELECT 
+
+        if include_last_message:
+            query = """
+            SELECT
                 c.jid,
                 c.name,
                 c.last_message_time,
@@ -568,16 +564,23 @@ def get_chat(chat_jid: str, include_last_message: bool = True) -> Optional[Chat]
                 m.sender as last_sender,
                 m.is_from_me as last_is_from_me
             FROM chats c
-        """
-        
-        if include_last_message:
-            query += """
-                LEFT JOIN messages m ON c.jid = m.chat_jid 
+            LEFT JOIN messages m ON c.jid = m.chat_jid
                 AND c.last_message_time = m.timestamp
+            WHERE c.jid = ?
             """
-            
-        query += " WHERE c.jid = ?"
-        
+        else:
+            query = """
+            SELECT
+                c.jid,
+                c.name,
+                c.last_message_time,
+                NULL as last_message,
+                NULL as last_sender,
+                NULL as last_is_from_me
+            FROM chats c
+            WHERE c.jid = ?
+            """
+
         cursor.execute(query, (chat_jid,))
         chat_data = cursor.fetchone()
         
@@ -594,8 +597,7 @@ def get_chat(chat_jid: str, include_last_message: bool = True) -> Optional[Chat]
         )
         
     except sqlite3.Error as e:
-        print(f"Database error: {e}")
-        return None
+        raise RuntimeError(f"whatsapp db error in get_chat: {e}") from e
     finally:
         if 'conn' in locals():
             conn.close()
@@ -637,8 +639,7 @@ def get_direct_chat_by_contact(sender_phone_number: str) -> Optional[Chat]:
         )
         
     except sqlite3.Error as e:
-        print(f"Database error: {e}")
-        return None
+        raise RuntimeError(f"whatsapp db error in get_direct_chat_by_contact: {e}") from e
     finally:
         if 'conn' in locals():
             conn.close()

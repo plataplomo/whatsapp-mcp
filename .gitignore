@@ -4,6 +4,10 @@ whatsapp.log
 # Binary
 whatsapp-bridge/whatsapp-bridge
 
+# Secrets / local env
+.env
+whatsapp-mcp-server/.venv/
+
 # Data
 whatsapp-bridge/store/
 store/

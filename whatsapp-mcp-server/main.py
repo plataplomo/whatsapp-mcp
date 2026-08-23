@@ -1,5 +1,7 @@
 from typing import List, Dict, Any, Optional
+import os
 from mcp.server.fastmcp import FastMCP
+from http_auth import BearerAuthMiddleware
 from whatsapp import (
     search_contacts as whatsapp_search_contacts,
     list_messages as whatsapp_list_messages,
@@ -248,11 +250,19 @@ def download_media(message_id: str, chat_jid: str) -> Dict[str, Any]:
         }
 
 if __name__ == "__main__":
-    import os
     transport = os.environ.get("MCP_TRANSPORT", "stdio")
     if transport == "http":
-        mcp.settings.host = os.environ.get("MCP_HOST", "127.0.0.1")
-        mcp.settings.port = int(os.environ.get("MCP_PORT", "8766"))
-        mcp.run(transport="streamable-http")
+        import uvicorn
+
+        token = os.environ.get("MCP_AUTH_TOKEN", "").strip()
+        host = os.environ.get("MCP_HOST", "127.0.0.1")
+        port = int(os.environ.get("MCP_PORT", "8766"))
+        if not token:
+            raise SystemExit("MCP_AUTH_TOKEN is required for HTTP transport")
+        mcp.settings.host = host
+        mcp.settings.port = port
+        app = mcp.streamable_http_app()
+        app.add_middleware(BearerAuthMiddleware, token=token)
+        uvicorn.run(app, host=host, port=port)
     else:
         mcp.run(transport="stdio")

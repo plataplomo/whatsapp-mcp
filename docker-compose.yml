@@ -9,7 +9,6 @@ services:
       - "${WA_PUBLISH:-127.0.0.1}:8181:8080"
     volumes:
       # Persistent WhatsApp session + message store
-      # Mounted to host so MCP server (running on host) can read messages.db
       - ./store:/app/store
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8080/login/status"]
@@ -19,22 +18,24 @@ services:
       start_period: 10s
 
   whatsapp-mcp:
-    image: whatsapp-mcp-whatsapp-bridge:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
     container_name: whatsapp-mcp
     restart: unless-stopped
     depends_on:
-      - whatsapp-bridge
+      whatsapp-bridge:
+        condition: service_healthy
     environment:
       WHATSAPP_API_BASE_URL: http://whatsapp-bridge:8080/api
       WHATSAPP_MESSAGES_DB_PATH: /app/store/messages.db
       MCP_TRANSPORT: http
       MCP_HOST: 0.0.0.0
       MCP_PORT: 8766
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:?set MCP_AUTH_TOKEN in .env}
     ports:
       - "${WA_PUBLISH:-127.0.0.1}:8766:8766"
     volumes:
       - ./store:/app/store
-      - ./whatsapp-mcp-server/main.py:/app/whatsapp-mcp-server/main.py:ro
-      - ./whatsapp-mcp-server/whatsapp.py:/app/whatsapp-mcp-server/whatsapp.py:ro
     working_dir: /app/whatsapp-mcp-server
-    command: ["sh", "-c", "uv pip install --python .venv/bin/python 'mcp[cli]==1.12.4' && .venv/bin/python main.py"]
+    command: ["uv", "run", "--offline", "python", "main.py"]
