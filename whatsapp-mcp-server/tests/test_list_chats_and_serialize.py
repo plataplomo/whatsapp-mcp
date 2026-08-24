@@ -66,6 +66,18 @@ class WhatsAppQueryAndSerializeTests(unittest.TestCase):
                VALUES (?, ?, ?, ?, ?, ?)""",
             ("mid1", "111@s.whatsapp.net", "111@s.whatsapp.net", "hello", ts, 0),
         )
+        conn.execute(
+            """INSERT INTO messages
+               (id, chat_jid, sender, content, timestamp, is_from_me)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            ("mid0", "111@s.whatsapp.net", "111@s.whatsapp.net", "before", "2026-08-01T11:59:00", 0),
+        )
+        conn.execute(
+            """INSERT INTO messages
+               (id, chat_jid, sender, content, timestamp, is_from_me)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            ("mid2", "111@s.whatsapp.net", "me", "after", "2026-08-01T12:01:00", 1),
+        )
         conn.commit()
         conn.close()
         self._old_path = whatsapp.MESSAGES_DB_PATH
@@ -138,6 +150,35 @@ class WhatsAppQueryAndSerializeTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as ctx:
             whatsapp.list_chats()
         self.assertIn("list_chats", str(ctx.exception))
+
+    def test_list_messages_returns_message_list_not_string(self):
+        from pydantic import TypeAdapter, ValidationError
+
+        msgs = whatsapp.list_messages(
+            chat_jid="111@s.whatsapp.net",
+            query="hello",
+            include_context=False,
+        )
+        self.assertIsInstance(msgs, list)
+        self.assertEqual(len(msgs), 1)
+        self.assertIsInstance(msgs[0], Message)
+        self.assertEqual(msgs[0].content, "hello")
+        payload = whatsapp.to_jsonable(msgs)
+        TypeAdapter(list[dict]).validate_python(payload)
+        with self.assertRaises(ValidationError):
+            TypeAdapter(list[dict]).validate_python(whatsapp.format_messages_list(msgs))
+
+    def test_list_messages_with_context_still_a_list(self):
+        msgs = whatsapp.list_messages(
+            chat_jid="111@s.whatsapp.net",
+            query="hello",
+            include_context=True,
+            context_before=1,
+            context_after=1,
+        )
+        self.assertIsInstance(msgs, list)
+        contents = [m.content for m in msgs]
+        self.assertEqual(contents, ["before", "hello", "after"])
 
     def test_get_chat_without_last_message(self):
         chat = whatsapp.get_chat("111@s.whatsapp.net", include_last_message=False)

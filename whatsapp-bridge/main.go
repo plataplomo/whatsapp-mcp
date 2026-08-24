@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"math/rand"
 	"net/http"
@@ -37,6 +40,7 @@ import (
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+	"go.mau.fi/whatsmeow/util/cbcutil"
 	"go.mau.fi/whatsmeow/util/gcmutil"
 	"go.mau.fi/whatsmeow/util/hkdfutil"
 	waLog "go.mau.fi/whatsmeow/util/log"
@@ -649,6 +653,66 @@ func (d *MediaDownloader) GetMediaType() whatsmeow.MediaType {
 	return d.MediaType
 }
 
+// downloadSignedMediaURL GETs a still-valid mmg URL (oh/oe) and decrypts
+// with the same HKDF+CBC scheme whatsmeow uses. Download() cannot do this:
+// it only consumes DirectPath.
+func downloadSignedMediaURL(rawURL string, mediaKey []byte, mediaType string, fileSHA256 []byte) ([]byte, error) {
+	var appInfo whatsmeow.MediaType
+	switch mediaType {
+	case "image":
+		appInfo = whatsmeow.MediaImage
+	case "video":
+		appInfo = whatsmeow.MediaVideo
+	case "audio":
+		appInfo = whatsmeow.MediaAudio
+	case "document":
+		appInfo = whatsmeow.MediaDocument
+	default:
+		return nil, fmt.Errorf("unsupported media type for signed URL: %s", mediaType)
+	}
+
+	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("signed URL HTTP %d", resp.StatusCode)
+	}
+	enc, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if len(enc) < 10 {
+		return nil, fmt.Errorf("encrypted payload too short (%d)", len(enc))
+	}
+	mac, ciphertext := enc[len(enc)-10:], enc[:len(enc)-10]
+	expanded := hkdfutil.SHA256(mediaKey, nil, []byte(appInfo), 112)
+	iv, cipherKey, macKey := expanded[:16], expanded[16:48], expanded[48:80]
+	h := hmac.New(sha256.New, macKey)
+	h.Write(iv)
+	h.Write(ciphertext)
+	if !hmac.Equal(h.Sum(nil)[:10], mac) {
+		return nil, fmt.Errorf("media MAC mismatch")
+	}
+	data, err := cbcutil.Decrypt(cipherKey, iv, ciphertext)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt: %w", err)
+	}
+	if len(fileSHA256) == 32 {
+		sum := sha256.Sum256(data)
+		if !hmac.Equal(sum[:], fileSHA256) {
+			return nil, fmt.Errorf("plaintext SHA256 mismatch")
+		}
+	}
+	return data, nil
+}
+
 // Function to download media from a message
 func downloadMedia(client *whatsmeow.Client, messageStore *MessageStore, messageID, chatJID string) (bool, string, string, string, error) {
 	// Query the database for the message
@@ -707,6 +771,22 @@ func downloadMedia(client *whatsmeow.Client, messageStore *MessageStore, message
 	}
 
 	fmt.Printf("Attempting to download media for message %s in chat %s...\n", messageID, chatJID)
+
+	// Live mmg URL (oh/oe still valid): GET + decrypt. whatsmeow Download()
+	// ignores GetURL and rebuilds a mediaConn URL from DirectPath — that
+	// path is /v/t62...enc without oh/oe and returns 403 even when the
+	// stored URL is still good.
+	if strings.HasPrefix(url, "http") {
+		if mediaData, urlErr := downloadSignedMediaURL(url, mediaKey, mediaType, fileSHA256); urlErr == nil {
+			if err := os.WriteFile(localPath, mediaData, 0644); err != nil {
+				return false, "", "", "", fmt.Errorf("failed to save media file: %v", err)
+			}
+			fmt.Printf("Downloaded via signed URL to %s (%d bytes)\n", absPath, len(mediaData))
+			return true, mediaType, filename, absPath, nil
+		} else {
+			fmt.Printf("Signed URL download failed (%v), falling back to DirectPath\n", urlErr)
+		}
+	}
 
 	// Extract direct path from URL
 	directPath := extractDirectPathFromURL(url)

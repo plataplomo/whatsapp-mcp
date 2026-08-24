@@ -216,18 +216,22 @@ def list_messages(
             result.append(message)
             
         if include_context and result:
-            # Add context for each message
-            messages_with_context = []
+            # Flatten match ± context into one list. Hermes validates
+            # list_messages as List[dict] — never return the pretty-print string.
+            seen: set[tuple[str, str]] = set()
+            messages_with_context: List[Message] = []
             for msg in result:
                 context = get_message_context(msg.id, context_before, context_after)
-                messages_with_context.extend(context.before)
-                messages_with_context.append(context.message)
-                messages_with_context.extend(context.after)
-            
-            return format_messages_list(messages_with_context, show_chat_info=True)
-            
-        # Format and display messages without context
-        return format_messages_list(result, show_chat_info=True)    
+                for item in list(context.before) + [context.message] + list(context.after):
+                    key = (item.id, item.chat_jid)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    messages_with_context.append(item)
+            messages_with_context.sort(key=lambda m: m.timestamp)
+            return messages_with_context
+
+        return result 
         
     except sqlite3.Error as e:
         raise RuntimeError(f"whatsapp db error in list_messages: {e}") from e
